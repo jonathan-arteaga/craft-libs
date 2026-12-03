@@ -3,7 +3,7 @@ use std::{fmt::Debug, hash::Hash, sync::Arc};
 use egui::{Color32, Galley, Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
 use super::{Renderer, clamp_float, stripless};
-use crate::docking::{Action, DockContent, DropTarget, GroupDrag, GroupGesture, Placement, Target, begin_drag, surface::TAB_PADDING};
+use crate::docking::{Action, DockContent, DropTarget, GroupDrag, GroupGesture, Placement, Target, begin_drag};
 use crate::tabs;
 
 /// Where a group is drawn. It decides the drop targets the group offers and its gestures.
@@ -76,6 +76,10 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Renderer<'_, P> {
         let movable = panels.iter().all(|p| self.permissions(p).movable);
         let strip = Rect::from_min_max(rect.min, pos2(rect.right(), (rect.top() + self.style.tab_height).min(rect.bottom())));
         ui.painter().rect_filled(strip, 0.0, self.style.tab_background);
+        if self.style.tab_strip_divider {
+            let y = strip.bottom() - self.style.border.width * 0.5;
+            ui.painter().hline(strip.x_range(), y, self.style.border);
+        }
         let floating = matches!(kind, GroupKind::Floating { .. });
         // Laid out left to right, then mirrored in a right-to-left layout: tabs from the right
         // edge, the header (the host's ≡) at the left.
@@ -95,6 +99,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Renderer<'_, P> {
         // The drag bar keeps its reserved width: tabs shrink, then overflow, before it narrows.
         let bar_width = self.style.drag_bar_width.clamp(0.0, (strip.width() - header_width).max(0.0));
         let tabs_width = (strip.width() - header_width - bar_width).max(0.0);
+        let tab_padding = self.style.tab_padding_x * 2.0;
         let widths: Vec<f32> = panels
             .iter()
             .map(|p| {
@@ -103,7 +108,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Renderer<'_, P> {
                     .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, self.style.font.clone())
                     .size()
                     .x
-                    + TAB_PADDING
+                    + tab_padding
             })
             .collect();
         let wanted = self.content.group_extra_tabs_width(panels, selected, floating);
@@ -238,7 +243,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Renderer<'_, P> {
             ui.painter().with_clip_rect(hit).rect_stroke(
                 hit.shrink(1.0),
                 0.0,
-                Stroke::new(1.0, self.style.accent.gamma_multiply(0.5)),
+                Stroke::new(self.style.focus_stroke_width, self.style.accent.gamma_multiply(0.5)),
                 StrokeKind::Inside,
             );
         }
@@ -321,7 +326,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Renderer<'_, P> {
                 self.output.actions.push(Action::SetMinimized { panel: panel.clone(), minimized: !owner.minimized });
             }
         }
-        if owner.kind == GroupKind::Dock && self.menu_action(ui, &self.style.collapse_to_icons_label.clone()) {
+        if self.style.iconic_columns && owner.kind == GroupKind::Dock && self.menu_action(ui, &self.style.collapse_to_icons_label.clone()) {
             self.output.actions.push(Action::SetIconic { panel: panel.clone(), iconic: true });
         }
         let whole_window = matches!(owner.kind, GroupKind::Floating { .. }) && self.whole_window(panel);
@@ -427,21 +432,38 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Renderer<'_, P> {
         let label = self.label_of(panel);
         let visual_active = active && !owner.is_some_and(|owner| self.content.group_collapsed(owner.panels));
         let color = if visual_active { self.style.text } else { self.style.inactive_text };
-        let galley = self.tab_label(ui, panel, &label, color, (rect.width() - TAB_PADDING).max(0.0));
+        let pad_x = self.style.tab_padding_x;
+        let galley = self.tab_label(ui, panel, &label, color, (rect.width() - pad_x * 2.0).max(0.0));
         let elided = galley.elided;
         let tab_id = self.id.with(("tab", panel));
         let pointer_focus = self.pointer_focus(ui, tab_id);
         let response = tabs::Tab::new(tab_id, &label, visual_active)
             .sense(if policy.movable { Sense::click_and_drag() } else { Sense::click() })
-            .focus_stroke(if pointer_focus { Stroke::NONE } else { Stroke::new(1.0, self.style.accent) })
+            .focus_stroke(if pointer_focus { Stroke::NONE } else { Stroke::new(self.style.focus_stroke_width, self.style.accent) })
             .show_at(ui, rect, |ui, response| {
                 let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                painter.rect_filled(
-                    rect,
-                    0.0,
-                    if visual_active || response.hovered() { self.style.active_background } else { self.style.tab_background },
-                );
-                let at = pos2(rect.left() + TAB_PADDING * 0.5, rect.center().y - galley.size().y * 0.5);
+                let fill = if visual_active {
+                    self.style.active_background
+                } else if response.hovered() {
+                    self.style.hover_background.unwrap_or(self.style.active_background)
+                } else {
+                    self.style.tab_background
+                };
+                let fill_rect = if self.style.tab_strip_divider && !visual_active {
+                    Rect::from_min_max(rect.min, pos2(rect.right(), (rect.bottom() - self.style.border.width).max(rect.top())))
+                } else {
+                    rect
+                };
+                painter.rect_filled(fill_rect, 0.0, fill);
+                if self.style.tab_strip_divider {
+                    let edge_x = if self.style.right_to_left {
+                        rect.left() + self.style.border.width * 0.5
+                    } else {
+                        rect.right() - self.style.border.width * 0.5
+                    };
+                    painter.vline(edge_x, rect.y_range(), self.style.border);
+                }
+                let at = pos2(rect.left() + pad_x, rect.center().y - galley.size().y * 0.5);
                 painter.galley(at, galley.clone(), color);
             });
         let response = if elided { response.on_hover_text(&label) } else { response };

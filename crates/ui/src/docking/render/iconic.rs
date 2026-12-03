@@ -231,7 +231,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Renderer<'_, P> {
             painter.rect_filled(cell.shrink(2.0), 3.0, self.style.active_background);
         }
         if response.has_focus() {
-            painter.rect_stroke(cell.shrink(1.0), 3.0, Stroke::new(1.0, self.style.accent), StrokeKind::Inside);
+            painter.rect_stroke(cell.shrink(1.0), 3.0, Stroke::new(self.style.focus_stroke_width, self.style.accent), StrokeKind::Inside);
         }
         let size = self.style.icon_size;
         let inset = ((self.style.iconic_width - size) * 0.5).max(2.0);

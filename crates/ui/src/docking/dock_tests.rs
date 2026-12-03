@@ -1059,3 +1059,56 @@ fn a_tab_dropped_beside_a_dock_group_previews_the_rect_it_takes() {
     let rect = Rect::from_x_y_ranges(0.0..=200.0, d.hit(&Hit::Tab(6)).unwrap().top()..=600.0);
     assert_eq!(preview, Some(rect.shrink(1.0)), "group 6's rect below group 2");
 }
+
+#[test]
+fn disabling_iconic_columns_removes_column_bar_and_collapse_menu_item() {
+    let mut d = creative().with_style(|s| {
+        s.iconic_columns = false;
+        s.tab_height = 28.0;
+        s.tab_padding_x = 16.0;
+        s.tab_strip_divider = true;
+    });
+
+    let tab = d.hit(&Hit::Tab(1)).expect("top docked tab drawn");
+    assert_eq!(tab.top(), 0.0, "with iconic_columns disabled, the tab strip starts at the column top");
+    assert_eq!(tab.height(), 28.0);
+    assert!(d.hit(&Hit::Collapse(1)).is_none(), "no column collapse button is registered");
+    assert!(d.hit(&Hit::ColumnBar(1)).is_none(), "no column bar is registered");
+
+    let pos = tab.center();
+    d.step(vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE }]);
+    d.step(vec![
+        Event::PointerMoved(pos),
+        Event::PointerButton { pos, button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE },
+    ]);
+    d.step(vec![]);
+    let has_collapse = d.shapes().iter().any(|c| match &c.shape {
+        egui::Shape::Text(t) => t.galley.text().contains("Collapse to Icons"),
+        _ => false,
+    });
+    assert!(!has_collapse, "docked group menu omits Collapse to Icons when iconic_columns is false");
+}
+
+#[test]
+fn tall_floating_title_bar_keeps_close_and_menu_buttons_inside_rect() {
+    use crate::docking::chrome::{ChromeStyle, TitleBar};
+    let ctx = egui::Context::default();
+    let bar = Rect::from_min_size(pos2(20.0, 20.0), egui::vec2(280.0, 28.0));
+    let mut close_rect = None;
+    let mut menu_rect = None;
+    let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut style = ChromeStyle::from_ui(ui);
+        style.hover_background = Some(egui::Color32::from_gray(40));
+        style.icon_stroke_width = 1.5;
+        style.title_padding_x = 16.0;
+        let resp = TitleBar::new(egui::Id::unique("tall-bar"), "Move").title("Presets").menu("Menu").close("Close").show(ui, bar, &style);
+        close_rect = resp.close.map(|r| r.rect);
+        menu_rect = resp.menu.map(|r| r.rect);
+    });
+    full.textures_delta.clear();
+    let close = close_rect.expect("close button shown");
+    let menu = menu_rect.expect("menu button shown");
+    assert!(bar.contains_rect(close), "close button {close:?} stays strictly inside 28pt bar {bar:?}");
+    assert!(bar.contains_rect(menu), "menu button {menu:?} stays strictly inside 28pt bar {bar:?}");
+    assert!(menu.right() < close.left(), "menu sits cleanly left of close without overlap");
+}

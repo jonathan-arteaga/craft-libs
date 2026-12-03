@@ -34,6 +34,16 @@ pub struct ChromeStyle {
     pub accent: Color32,
     /// Fill of a selected or hovered control, such as an icon rail's open item.
     pub active_background: Color32,
+    /// Optional hover fill for title-bar icon buttons (`×`, menu chevron).
+    pub hover_background: Option<Color32>,
+    /// Optional bottom divider painted along the title bar's lower edge.
+    pub title_divider: Option<Stroke>,
+    /// Stroke width of keyboard focus outlines painted on the title bar.
+    pub focus_stroke_width: f32,
+    /// Stroke width of vector title-bar icons (`×`, menu chevron).
+    pub icon_stroke_width: f32,
+    /// Leading horizontal padding of the title text.
+    pub title_padding_x: f32,
     pub font: FontId,
     /// Mirror the title bar: buttons at the left, the title at the right.
     pub right_to_left: bool,
@@ -55,6 +65,11 @@ impl ChromeStyle {
             weak_text: visuals.weak_text_color(),
             accent: visuals.selection.stroke.color,
             active_background: visuals.widgets.active.bg_fill,
+            hover_background: None,
+            title_divider: None,
+            focus_stroke_width: 1.0,
+            icon_stroke_width: 1.2,
+            title_padding_x: 6.0,
             font: FontId::proportional(12.0),
             right_to_left: false,
         }
@@ -69,6 +84,11 @@ impl ChromeStyle {
             weak_text: style.inactive_text,
             accent: style.accent,
             active_background: style.active_background,
+            hover_background: style.hover_background,
+            title_divider: style.tab_strip_divider.then_some(style.border),
+            focus_stroke_width: style.focus_stroke_width,
+            icon_stroke_width: style.icon_stroke_width,
+            title_padding_x: style.title_padding_x,
             font: style.font.clone(),
             right_to_left: style.right_to_left,
         }
@@ -458,7 +478,13 @@ impl<'a> TitleBar<'a> {
     pub fn show(self, ui: &mut Ui, rect: Rect, style: &ChromeStyle) -> TitleResponse {
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         painter.rect_filled(rect, 0.0, style.title_background);
+        if let Some(divider) = style.title_divider {
+            painter.hline(rect.x_range(), rect.bottom() - divider.width * 0.5, divider);
+        }
         let side = rect.height();
+        let modern_bar = side >= 24.0;
+        let btn_side = if modern_bar { (side - 4.0).min(24.0) } else { side };
+        let trailing_inset = if modern_bar { 4.0 } else { 3.0 };
         // Laid out left to right, then mirrored in a right-to-left layout.
         let mirror = |r: Rect| {
             if style.right_to_left {
@@ -469,10 +495,13 @@ impl<'a> TitleBar<'a> {
         };
         let close_rect = self.close.map(|_| match self.close_at {
             Some((hit, _)) => mirror(hit),
-            None => Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(side, side)),
+            None => {
+                let cx = if modern_bar { rect.right() - trailing_inset - btn_side * 0.5 } else { rect.right() - 10.0 };
+                Rect::from_center_size(pos2(cx, rect.center().y), vec2(btn_side, btn_side))
+            }
         });
-        let menu_right = close_rect.map_or(rect.right() - 3.0, |close| close.left() - 2.0);
-        let menu_rect = self.menu.map(|_| Rect::from_min_max(pos2(menu_right - side, rect.top()), pos2(menu_right, rect.bottom())));
+        let menu_right = close_rect.map_or(rect.right() - trailing_inset, |close| close.left() - 2.0);
+        let menu_rect = self.menu.map(|_| Rect::from_center_size(pos2(menu_right - btn_side * 0.5, rect.center().y), vec2(btn_side, btn_side)));
         let buttons = menu_rect.or(close_rect).map_or(rect.right(), |r| r.left());
         let bar_rect = mirror(Rect::from_min_max(rect.min, pos2(buttons.max(rect.left()), rect.bottom())));
         let (close_rect, menu_rect) = (close_rect.map(mirror), menu_rect.map(mirror));
@@ -480,28 +509,44 @@ impl<'a> TitleBar<'a> {
         let bar = if self.movable { bar.on_hover_cursor(egui::CursorIcon::Grab) } else { bar };
         bar.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), self.move_label));
         if let Some(title) = self.title {
-            let galley = truncated(ui, title, (bar_rect.width() - 12.0).max(0.0), style.font.clone());
-            let x = if style.right_to_left { bar_rect.right() - 6.0 - galley.size().x } else { bar_rect.left() + 6.0 };
+            let pad = style.title_padding_x;
+            let galley = truncated(ui, title, (bar_rect.width() - pad * 2.0).max(0.0), style.font.clone());
+            let x = if style.right_to_left { bar_rect.right() - pad - galley.size().x } else { bar_rect.left() + pad };
             painter.galley(pos2(x, rect.center().y - galley.size().y * 0.5), galley, style.text);
         }
         if bar.has_focus() {
-            painter.rect_stroke(bar_rect.shrink(1.0), 0.0, Stroke::new(1.0, style.accent), StrokeKind::Inside);
+            painter.rect_stroke(bar_rect.shrink(1.0), 0.0, Stroke::new(style.focus_stroke_width, style.accent), StrokeKind::Inside);
         }
         let button = |ui: &mut Ui, rect: Rect, name: &str, label: &str| {
             let response = ui.interact(rect, self.id.with(name), Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+            if let Some(fill) = style.hover_background.filter(|_| response.hovered()) {
+                painter.rect_filled(rect, 4.0, fill);
+            }
+            if response.has_focus() {
+                painter.rect_stroke(rect, 4.0, Stroke::new(style.focus_stroke_width, style.accent), StrokeKind::Inside);
+            }
             let color = if response.hovered() || response.has_focus() { style.text } else { style.weak_text };
-            (response, Stroke::new(1.2, color))
+            (response, Stroke::new(style.icon_stroke_width, color))
         };
         let menu = menu_rect.zip(self.menu).map(|(menu_rect, label)| {
             let (response, stroke) = button(ui, menu_rect, "menu", label);
             let c = menu_rect.center();
-            painter.add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, 2.5)], stroke.color, Stroke::NONE));
+            if modern_bar || style.icon_stroke_width >= 1.4 {
+                painter.add(egui::Shape::line(vec![c + vec2(-3.5, -1.5), c + vec2(0.0, 2.0), c + vec2(3.5, -1.5)], stroke));
+            } else {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, 2.5)],
+                    stroke.color,
+                    Stroke::NONE,
+                ));
+            }
             response
         });
         let close = close_rect.zip(self.close).map(|(close_rect, label)| {
             let (response, stroke) = button(ui, close_rect, "close", label);
-            let r = self.close_at.map_or_else(|| Rect::from_center_size(close_rect.center(), Vec2::splat((side * 0.5).max(4.0))), |(_, glyph)| glyph);
+            let glyph_side = if modern_bar { 8.0 } else { (side * 0.5).max(4.0) };
+            let r = self.close_at.map_or_else(|| Rect::from_center_size(close_rect.center(), Vec2::splat(glyph_side)), |(_, glyph)| glyph);
             painter.line_segment([r.left_top(), r.right_bottom()], stroke);
             painter.line_segment([r.right_top(), r.left_bottom()], stroke);
             response

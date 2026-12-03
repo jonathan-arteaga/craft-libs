@@ -157,6 +157,25 @@ pub struct DockStyle {
     pub wheel_selects_tabs: bool,
     /// A middle click on a tab closes its panel when the panel is closable.
     pub middle_click_closes_tabs: bool,
+    /// [D] Show the dock column collapse bar (`«`/`»`) and the `"Collapse to Icons"` menu item.
+    /// Off hides the column bar and omits iconic-collapse entries so hosts with their own panel
+    /// toggles avoid redundant chrome.
+    pub iconic_columns: bool,
+    /// Fill for hovered inactive tabs and hovered floating title-bar buttons. `None` keeps the
+    /// legacy behaviour (hovered inactive tabs use [`Self::active_background`]).
+    pub hover_background: Option<Color32>,
+    /// Horizontal padding on each side of a tab's label (default `12.0` pt = `24.0` pt total).
+    pub tab_padding_x: f32,
+    /// Draw a `1px` [`Self::border`] hairline under inactive tabs, the drag bar, and floating
+    /// title bars, plus a vertical hairline between tabs, while the active tab connects seamlessly
+    /// into its panel body.
+    pub tab_strip_divider: bool,
+    /// Stroke width of keyboard focus rings painted by dock tabs, drag bars, and title bars.
+    pub focus_stroke_width: f32,
+    /// Stroke width of vector icons painted in floating title bars (`×` and menu chevron).
+    pub icon_stroke_width: f32,
+    /// Leading horizontal padding of a floating window's title text (default `6.0` pt).
+    pub title_padding_x: f32,
 }
 
 impl Default for DockStyle {
@@ -242,6 +261,13 @@ impl DockStyle {
             close_button: true,
             wheel_selects_tabs: false,
             middle_click_closes_tabs: false,
+            iconic_columns: true,
+            hover_background: None,
+            tab_padding_x: TAB_PADDING * 0.5,
+            tab_strip_divider: false,
+            focus_stroke_width: 1.0,
+            icon_stroke_width: 1.2,
+            title_padding_x: 6.0,
         }
     }
 
@@ -299,6 +325,10 @@ impl DockStyle {
             self.iconic_width,
             self.iconic_max_width,
             self.iconic_label_width,
+            self.tab_padding_x,
+            self.focus_stroke_width,
+            self.icon_stroke_width,
+            self.title_padding_x,
         ]
         .iter()
         .all(|v| v.is_finite() && (0.0..=4096.0).contains(v))
@@ -306,6 +336,8 @@ impl DockStyle {
             && self.tab_height > 0.0
             && self.font.size > 0.0
             && self.drop_line_width > 0.0
+            && self.focus_stroke_width > 0.0
+            && self.icon_stroke_width > 0.0
             && self.side_zone_fraction <= 0.5
             && self.dock_gap.is_none_or(|gap| gap.is_finite() && (0.0..=4096.0).contains(&gap))
     }

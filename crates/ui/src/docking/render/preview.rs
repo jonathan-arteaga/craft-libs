@@ -7,7 +7,6 @@ use crate::docking::chrome::drop_preview;
 use crate::docking::{
     Action, Drag, DropProposal, DropRequest, DropTarget, GroupDrag, GroupGesture, Layout, Node, Placement, Target, Zone, cancel_drag,
     dock_model::{Place, sized_split_depth},
-    surface::TAB_PADDING,
     targets::{DockDrop, SIDE_EDGE_ZONE_DEPTH, resolve_drop_on},
 };
 use crate::layout::{SplitAxis, SplitSize};
@@ -413,15 +412,16 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Renderer<'_, P> {
             drop_preview(&painter, ghost, self.style.accent, true);
             let strip = Rect::from_min_size(ghost.min, vec2(ghost.width(), self.style.tab_height.min(ghost.height())));
             let labels = painter.with_clip_rect(strip.shrink(2.0));
-            let mut x = strip.left() + TAB_PADDING * 0.5;
+            let pad_x = self.style.tab_padding_x;
+            let mut x = strip.left() + pad_x;
             for panel in &drag.members {
-                let width = strip.right() - TAB_PADDING * 0.5 - x;
+                let width = strip.right() - pad_x - x;
                 if width <= 0.0 {
                     break;
                 }
                 let label = self.label_of(panel);
                 let galley = self.tab_label(ui, panel, &label, self.style.text, width);
-                let advance = galley.size().x + TAB_PADDING;
+                let advance = galley.size().x + pad_x * 2.0;
                 labels.galley(pos2(x, strip.center().y - galley.size().y * 0.5), galley, self.style.text);
                 x += advance;
             }
